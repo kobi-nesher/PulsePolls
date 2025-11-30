@@ -1,0 +1,12 @@
+[submodule "polls-app"]
+	path = polls-app
+	url = git@github.com:kobi-nesher/polls-app.git
+[submodule "polls-app-of-apps"]
+	path = polls-app-of-apps
+	url = git@github.com:kobi-nesher/polls-app-of-apps.git
+[submodule "polls-helm"]
+	path = polls-helm
+	url = git@github.com:kobi-nesher/polls-helm.git
+[submodule "polls-infra"]
+	path = polls-infra
+	url = git@github.com:kobi-nesher/polls-infra.git
