@@ -1,0 +1,18 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: applications-parent
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:kobi-nesher/polls-app-of-apps.git
+    targetRevision: HEAD
+    path: applications
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: polls-app
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

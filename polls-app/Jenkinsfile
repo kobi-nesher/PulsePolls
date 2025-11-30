@@ -1,0 +1,232 @@
+pipeline {
+  agent any
+
+  options {
+    skipDefaultCheckout true
+    timestamps()
+    timeout(time: 15, unit: 'MINUTES')
+  }
+
+  environment {
+    COMPOSE_PROJECT_NAME = "polls-app"
+    ECR_REPO = "063409902006.dkr.ecr.ap-south-1.amazonaws.com/polls-app"
+    AWS_REGION = "ap-south-1"
+  }
+
+  stages {
+    // Clone repository and clean workspace
+    stage('Checkout') {
+      when {
+        expression { env.BRANCH_NAME == 'main' || env.BRANCH_NAME?.startsWith('feature/') }
+      }
+      steps {
+        script {
+          cleanWs()
+          checkout scm
+        }
+      }
+    }
+
+    // Fetch .env file from Jenkins credentials (MongoDB URI, secrets)
+    stage('Prepare Env') {
+      when {
+        expression { env.BRANCH_NAME == 'main' || env.BRANCH_NAME?.startsWith('feature/') }
+      }
+      steps {
+        script {
+          withCredentials([file(credentialsId: 'polls-env-file', variable: 'ENV_FILE')]) {
+            sh 'install -m 600 "$ENV_FILE" .env' 
+          }
+        }
+      }
+    }
+
+    // Build Docker image for testing
+    stage('Compile (Build)') {
+      when {
+        expression { env.BRANCH_NAME == 'main' || env.BRANCH_NAME?.startsWith('feature/') }
+      }
+      steps {
+        sh "docker build -f backend/Dockerfile.tests -t polls-unit-tests backend"
+      }
+    }
+
+    // Run unit tests using unit test Docker image (with mongomock)
+    stage('Unit Test') {
+      when {
+        expression { env.BRANCH_NAME == 'main' || env.BRANCH_NAME?.startsWith('feature/') }
+      }
+      steps {
+        script {
+          sh "docker run --rm polls-unit-tests pytest tests/unit -v"
+        }
+      }
+    }
+
+    // Build production Docker images (api, web, mongo)
+    stage('Package') {
+      when {
+        expression { env.BRANCH_NAME == 'main' || env.BRANCH_NAME?.startsWith('feature/') }
+      }
+      steps {
+        sh "docker compose build"
+      }
+    }
+
+    // Run integration tests against real MongoDB and API
+    stage('Integration Tests') {
+      when {
+        expression { env.BRANCH_NAME == 'main' || env.BRANCH_NAME?.startsWith('feature/') }
+      }
+      steps {
+        script {
+          sh "docker compose up -d"
+          try {
+            sleep 5
+            sh "docker build -f backend/Dockerfile.tests -t polls-integration-tests backend"
+            def backendNetwork = "${env.COMPOSE_PROJECT_NAME}_backend"
+            sh "docker run --rm --network ${backendNetwork} polls-integration-tests pytest tests/integration -v"
+          } finally {
+            sh "docker compose down" 
+          }
+        }
+      }
+    }
+
+    // Calculate semantic version (v1.0.0 → v1.0.1) and create Git tag
+    stage('Versioning') {
+      when {
+        expression { env.BRANCH_NAME == 'main' }
+      }
+      steps {
+        script {
+          versionCalculationAndTag()
+          echo "Calculated version: ${env.CALCULATED_VERSION}"
+        }
+      }
+    }
+
+    // Push Docker images to AWS ECR with version tags (e.g., api-v1.0.1, web-v1.0.1)
+    stage('Publish') {
+      when {
+        expression { env.BRANCH_NAME == 'main' }
+      }
+      steps {
+        script {
+          def registry = '063409902006.dkr.ecr.ap-south-1.amazonaws.com/polls-app'
+          def buildTag = env.BUILD_NUMBER ?: 'latest'
+          def versionTag = env.CALCULATED_VERSION ?: "build-${buildTag}"
+
+          // Get a fresh ECR auth token using the aws-cli image (uses IAM role on the host)
+          def ecrPassword = sh(returnStdout: true, script: """
+            docker run --rm --network host amazon/aws-cli:latest \
+              ecr get-login-password --region ${AWS_REGION}
+          """).trim()
+
+          sh "echo '${ecrPassword}' | docker login --username AWS --password-stdin ${registry}"
+
+          sh "docker tag polls-app-api ${registry}:api-${versionTag}"
+          sh "docker tag polls-app-web ${registry}:web-${versionTag}"
+
+          if (env.CALCULATED_VERSION) {
+            sh "docker tag polls-app-api ${registry}:api-latest"
+            sh "docker tag polls-app-web ${registry}:web-latest"
+          }
+
+          sh "docker push ${registry}:api-${versionTag}"
+          sh "docker push ${registry}:web-${versionTag}"
+
+          if (env.CALCULATED_VERSION) {
+            sh "docker push ${registry}:api-latest"
+            sh "docker push ${registry}:web-latest"
+          }
+        }
+      }
+    }
+
+    // Update Helm values.yaml with new image tags, trigger ArgoCD sync
+    stage('Deploy') {
+      when {
+        expression { env.BRANCH_NAME == 'main' }
+      }
+      steps {
+        script {
+          withCredentials([usernamePassword(credentialsId: 'github', usernameVariable: 'GIT_USERNAME', passwordVariable: 'GIT_PASSWORD')]) {
+            def versionTag = env.CALCULATED_VERSION ?: "build-${env.BUILD_NUMBER ?: 'latest'}"
+            sh """
+              git clone https://${GIT_USERNAME}:${GIT_PASSWORD}@github.com/kobi-nesher/polls-helm.git gitops-repo
+              cd gitops-repo
+              
+              git config user.email "jenkins@polls-app.local"
+              git config user.name "Jenkins CI"
+              
+              sed -i 's/imageTag:.*/imageTag: api-${versionTag}/' values.yaml
+              sed -i '0,/imageTag: api-${versionTag}/! s/imageTag:.*/imageTag: web-${versionTag}/' values.yaml
+
+              git add values.yaml
+              git commit -m "Update image tags to ${versionTag}"
+              git push origin main
+            """
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      echo "Final cleanup..."
+      sh 'docker compose -f docker-compose.yaml down -v --remove-orphans || true'
+      cleanWs()
+    }
+    success {
+      slackSend(message: "✅ Job '${env.JOB_NAME} [#${env.BUILD_NUMBER}]' succeeded. ${env.BUILD_URL}")
+    }
+    failure {
+      slackSend(message: "❌ Job '${env.JOB_NAME} [#${env.BUILD_NUMBER}]' failed. ${env.BUILD_URL}")
+    }
+    aborted {
+      slackSend(message: "🚫 Job '${env.JOB_NAME} [#${env.BUILD_NUMBER}]' was aborted. ${env.BUILD_URL}") 
+    }
+  }
+}
+
+def versionCalculationAndTag() {
+  withCredentials([usernamePassword(
+    credentialsId   : 'github',
+    usernameVariable: 'GIT_USER',
+    passwordVariable: 'GIT_TOKEN'
+  )]) {
+    sh '''
+      set -eu
+      git remote set-url origin https://\${GIT_USER}:\${GIT_TOKEN}@github.com/kobi-nesher/pulse-polls.git
+      git fetch --tags --quiet || true
+    '''
+
+    def latestTag = sh(
+      script: "git tag --sort=-version:refname | grep -E '^v?[0-9]+\\.[0-9]+\\.[0-9]+' | head -n1 || echo ''",
+      returnStdout: true
+    ).trim()
+
+    if (latestTag && latestTag ==~ /^v?(\d+)\.(\d+)\.(\d+)$/) {
+      // Extract and increment immediately (no Matcher object stored)
+      def parts = (latestTag =~ /^v?(\d+)\.(\d+)\.(\d+)$/)[0]
+      def major = parts[1].toInteger()
+      def minor = parts[2].toInteger()
+      def patch = parts[3].toInteger()
+      
+      env.CALCULATED_VERSION = "v${major}.${minor}.${patch + 1}"
+      echo "${latestTag} → ${env.CALCULATED_VERSION}"
+    } else {
+      env.CALCULATED_VERSION = "v1.0.0"
+      echo "No tags found, starting at v1.0.0"
+    }
+
+    sh """
+      git config user.email 'jenkins@polls-app.local' 
+      git config user.name 'Jenkins CI'
+      git tag -f ${env.CALCULATED_VERSION}
+      git push --force https://\${GIT_USER}:\${GIT_TOKEN}@github.com/kobi-nesher/pulse-polls.git ${env.CALCULATED_VERSION}
+    """
+  }
+}

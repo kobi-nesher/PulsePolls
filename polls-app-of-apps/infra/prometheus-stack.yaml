@@ -1,0 +1,79 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Finalizer=background
+spec:
+  project: default
+  source:
+    chart: kube-prometheus-stack
+    repoURL: https://prometheus-community.github.io/helm-charts
+    targetRevision: 51.2.0
+    helm:
+      releaseName: prometheus-stack
+      # Don't skip CRDs - let Helm handle them properly
+      values: |
+        # Ensure proper CRD management
+        prometheusOperator:
+          manageCrds: true
+          admissionWebhooks:
+            # Disable admission webhooks to avoid issues during CRD installation
+            enabled: false
+          tls:
+            # Disable TLS to simplify initial setup
+            enabled: false
+            
+        grafana:
+          adminPassword: admin123
+          service:
+            type: ClusterIP
+          ingress:
+            enabled: false
+            annotations:
+              kubernetes.io/ingress.class: nginx
+              cert-manager.io/cluster-issuer: letsencrypt-prod
+            hosts:
+            - grafana.polls-app.local
+            tls:
+            - secretName: grafana-tls
+              hosts:
+              - grafana.polls-app.local
+
+        prometheus:
+          prometheusSpec:
+            evaluationInterval: 30s
+            scrapeInterval: 30s
+            retention: 15d
+          service:
+            type: ClusterIP
+          ingress:
+            enabled: false
+            annotations:
+              kubernetes.io/ingress.class: nginx
+              cert-manager.io/cluster-issuer: letsencrypt-prod
+            hosts:
+            - prometheus.polls-app.local
+            tls:
+            - secretName: prometheus-tls
+              hosts:
+              - prometheus.polls-app.local
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+    - CreateNamespace=true
+    - ServerSideApply=true
+    - Replace=true
+    # Retry sync if it fails (helps with CRD timing issues)
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

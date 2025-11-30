@@ -1,0 +1,10 @@
+Thanks for installing the polls stack.
+
+Namespace: {{ .Values.namespace }}
+Backend service: {{ .Values.namespace }}-api
+Frontend service: {{ .Values.namespace }}-frontend
+
+Traffic flows through the shared ingress-nginx controller. To find the public address:
+  kubectl get svc ingress-nginx-controller -n ingress-nginx
+
+Point your DNS for {{ .Values.frontend.ingress.host }} to that address.

@@ -1,0 +1,18 @@
+{{- if and .Values.mongodbStorage.storageClass.create .Values.mongodbStorage.storageClassName }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .Values.mongodbStorage.storageClassName }}
+{{- with .Values.mongodbStorage.storageClass.annotations }}
+  annotations:
+{{ toYaml . | indent 4 }}
+{{- end }}
+provisioner: ebs.csi.aws.com
+allowVolumeExpansion: {{ .Values.mongodbStorage.storageClass.allowVolumeExpansion }}
+reclaimPolicy: {{ .Values.mongodbStorage.storageClass.reclaimPolicy }}
+volumeBindingMode: {{ .Values.mongodbStorage.storageClass.volumeBindingMode }}
+parameters:
+{{- range $key, $value := .Values.mongodbStorage.storageClass.parameters }}
+  {{ $key }}: {{ $value | quote }}
+{{- end }}
+{{- end }}

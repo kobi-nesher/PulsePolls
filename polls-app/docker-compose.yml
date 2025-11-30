@@ -1,0 +1,59 @@
+services:
+  mongo:
+    image: mongo:6
+    container_name: polls-mongo
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 })"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
+
+  api:
+    build:
+      context: ./backend
+    container_name: polls-api
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys;\ntry:\n    urllib.request.urlopen('http://localhost:5000/api/health', timeout=5)\nexcept Exception:\n    sys.exit(1)\n"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - backend
+      - frontend
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://api:5000/api}
+    container_name: polls-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      api:
+        condition: service_started
+    networks:
+      - frontend
+
+volumes:
+  mongo_data:
+  
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge

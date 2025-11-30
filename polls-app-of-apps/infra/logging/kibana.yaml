@@ -1,0 +1,48 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kibana
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://helm.elastic.co
+    chart: kibana
+    targetRevision: 7.17.3
+    helm:
+      values: |
+        replicas: 1
+        elasticsearchHosts: "http://elasticsearch-master.logging.svc.cluster.local:9200"
+
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            cpu: 500m
+            memory: 1Gi
+
+        service:
+          type: ClusterIP
+          port: 5601
+
+        ingress:
+          enabled: false
+
+        kibanaConfig:
+          kibana.yml: |
+            server.name: kibana
+            server.host: "0.0.0.0"
+            elasticsearch.hosts: ["http://elasticsearch-master.logging.svc.cluster.local:9200"]
+            xpack.security.enabled: false
+            monitoring.ui.container.elasticsearch.enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

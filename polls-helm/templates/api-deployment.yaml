@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.namespace }}-api
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: {{ .Values.namespace }}-api
+spec:
+  replicas: {{ .Values.backend.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ .Values.namespace }}-api
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.namespace }}-api
+    spec:
+{{- if .Values.backend.waitForMongo.enabled }}
+      initContainers:
+        - name: wait-for-mongo
+          image: {{ .Values.backend.waitForMongo.image }}
+          command:
+            - sh
+            - -c
+            - |
+{{ tpl .Values.backend.waitForMongo.command . | indent 14 }}
+{{- end }}
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      containers:
+        - name: polls-api
+          image: {{ .Values.backend.image }}:{{ .Values.backend.imageTag }}
+          ports:
+            - containerPort: {{ .Values.backend.containerPort }}
+          env:
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.namespace }}-mongodb-secret
+                  key: MONGO_URI
+            - name: BASE_URL
+              value: {{ .Values.backend.baseUrl | quote }}
+            - name: CORS_ORIGINS
+              value: {{ .Values.backend.corsOrigins | quote }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.adminSecretName }}
+                  key: ADMIN_PASSWORD
+          resources:
+            requests:
+              cpu: {{ .Values.backend.resources.requests.cpu }}
+              memory: {{ .Values.backend.resources.requests.memory }}
+            limits:
+              cpu: {{ .Values.backend.resources.limits.cpu }}
+              memory: {{ .Values.backend.resources.limits.memory }}

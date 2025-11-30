@@ -1,0 +1,20 @@
+{{- if .Values.backend.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Values.namespace }}-api
+  namespace: monitoring
+  labels:
+    release: prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: {{ .Values.namespace }}-api
+  namespaceSelector:
+    matchNames:
+      - {{ .Values.namespace }}
+  endpoints:
+    - port: http
+      interval: {{ .Values.backend.serviceMonitor.interval | default "30s" }}
+      scrapeTimeout: {{ .Values.backend.serviceMonitor.scrapeTimeout | default "10s" }}
+{{- end }}

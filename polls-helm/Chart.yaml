@@ -1,0 +1,10 @@
+apiVersion: v2
+name: polls-app
+version: 1.0.0
+type: application
+
+dependencies:
+  - name: community-operator
+    repository: "https://mongodb.github.io/helm-charts"
+    version: "0.13.0"
+    condition: community-operator.enabled

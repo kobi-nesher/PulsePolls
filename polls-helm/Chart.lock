@@ -1,0 +1,6 @@
+dependencies:
+- name: community-operator
+  repository: https://mongodb.github.io/helm-charts
+  version: 0.13.0
+digest: sha256:f3452f075dae704b5e29f8dd315e22f2fbee6c56589b3c860a4a9c38687b0567
+generated: "2025-10-14T02:41:17.156793+03:00"
